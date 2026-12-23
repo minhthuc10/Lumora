@@ -199,7 +199,8 @@ export interface DownloadItem {
   status: 'queued' | 'downloading' | 'ready' | 'error' | 'skipped';
   progress: number;
   error?: string;
-  mode?: 'cache' | 'file';
+  mode?: 'cache' | 'file' | 'qbittorrent';
+  magnetUrl?: string;
   seriesId?: string;
   seriesTitle?: string;
   season?: number;
@@ -230,6 +231,11 @@ export interface AppSettings {
   livingArt: boolean;
   language: string;
   corsProxyUrl: string;
+  qbittorrentUrl: string;
+  qbittorrentUser: string;
+  qbittorrentPassword: string;
+  qbittorrentCategory: string;
+  qbittorrentSavePath: string;
   autoplayTrailers: boolean;
   autoplayNextEpisode: boolean;
   skipIntroAuto: boolean;

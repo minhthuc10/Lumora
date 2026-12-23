@@ -87,6 +87,11 @@ import {
   triggerBrowserFileDownload,
 } from './lib/downloader';
 import {
+  buildMagnetLink,
+  pickBestTorrentStream,
+  sendMagnetsToQBittorrent,
+} from './lib/qbittorrent';
+import {
   fetchWithOptionalProxy,
   fetchXtreamPlaylist,
   parseM3U,
@@ -563,10 +568,61 @@ export function App() {
     await saveDownload(next);
   }, []);
 
+  const handleSendToQBittorrent = async (
+    infoHash: string,
+    title: string,
+    episode?: MediaEpisode
+  ) => {
+    const magnet = buildMagnetLink(infoHash, title);
+    const dl: DownloadItem = {
+      id: `qb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      mediaId: episode?.id || infoHash,
+      title,
+      url: '',
+      magnetUrl: magnet,
+      mode: 'qbittorrent',
+      status: 'queued',
+      progress: 0,
+      season: episode?.season,
+      episode: episode?.episode,
+      createdAt: Date.now(),
+    };
+
+    if (!settings.qbittorrentUrl.trim()) {
+      await updateDownloadItem({
+        ...dl,
+        status: 'skipped',
+        error: 'Chưa cấu hình qBittorrent WebUI trong Cài đặt. Đã lưu link Magnet để bạn bấm mở trực tiếp.',
+      });
+      notify('Chưa cấu hình qBittorrent WebUI — đã copy Magnet, hãy dán vào qBittorrent hoặc cấu hình trong Cài đặt.');
+      navigator.clipboard?.writeText(magnet).catch(() => {});
+      return;
+    }
+
+    try {
+      await sendMagnetsToQBittorrent([magnet], settings);
+      await updateDownloadItem({
+        ...dl,
+        status: 'ready',
+        progress: 100,
+        error: 'Đã gửi sang qBittorrent WebUI',
+      });
+      notify(`Đã gửi "${title}" sang qBittorrent!`);
+    } catch (err: any) {
+      await updateDownloadItem({
+        ...dl,
+        status: 'error',
+        progress: 0,
+        error: err?.message || 'Không gửi được sang qBittorrent WebUI (CORS/Mixed Content). Dùng nút Mở qBittorrent.',
+      });
+      notify(err?.message || 'Không gửi được sang qBittorrent WebUI — dùng nút Mở qBittorrent hoặc kiểm tra Cài đặt.');
+    }
+  };
+
   const handleQueueDownload = async (
     item: MediaItem,
     url: string,
-    opts?: { episode?: MediaEpisode; mode?: 'cache' | 'file' }
+    opts?: { episode?: MediaEpisode; mode?: 'cache' | 'file' | 'qbittorrent' }
   ) => {
     const ep = opts?.episode;
     const label = ep
@@ -580,7 +636,7 @@ export function App() {
       url,
       status: 'queued',
       progress: 0,
-      mode: opts?.mode || 'cache',
+      mode: opts?.mode === 'file' ? 'file' : 'cache',
       seriesId: ep ? item.id : undefined,
       seriesTitle: ep ? item.title : undefined,
       season: ep?.season,
@@ -599,70 +655,114 @@ export function App() {
   const handleQueueSeriesDownload = async (
     item: MediaItem,
     episodes: MediaEpisode[],
-    mode: 'cache' | 'file'
+    mode: 'cache' | 'file' | 'qbittorrent'
   ) => {
     if (!episodes.length) return;
     notify(`Đang chuẩn bị tải ${episodes.length} tập của "${item.title}"…`);
 
     const batchItems: DownloadItem[] = [];
+    const qbQueue: { item: DownloadItem; magnet: string }[] = [];
     let skippedCount = 0;
 
     for (const ep of episodes) {
       const label = `${item.title} S${String(ep.season).padStart(2, '0')}E${String(ep.episode).padStart(2, '0')} - ${ep.title}`;
       let resolvedUrl = ep.streamUrl;
+      let magnetUrl: string | undefined;
       let skipReason: string | undefined;
 
-      if (!resolvedUrl) {
+      if (!resolvedUrl || mode === 'qbittorrent') {
         const found = await fetchStreamsParallel(addons, 'series', ep.id, settings.corsProxyUrl);
-        const best = pickBestDirectStream(found);
-        if (best?.url) {
-          resolvedUrl = best.url;
-        } else if (found.some((s) => s.isTorrent)) {
-          skipReason = 'Chỉ có nguồn Torrent (trình duyệt không tải P2P trực tiếp; cần addon debrid).';
-        } else {
-          skipReason = 'Không tìm thấy nguồn HTTP trực tiếp từ các addon đã cài.';
+        const bestDirect = mode !== 'qbittorrent' ? pickBestDirectStream(found) : null;
+        const bestTorrent = pickBestTorrentStream(found);
+
+        if (bestDirect?.url) {
+          resolvedUrl = bestDirect.url;
+        } else if (bestTorrent?.infoHash) {
+          magnetUrl = buildMagnetLink(bestTorrent.infoHash, label);
+          if (!settings.qbittorrentUrl.trim()) {
+            skipReason = 'Chỉ có nguồn Torrent — bấm "Mở qBittorrent" hoặc cấu hình WebUI trong Cài đặt.';
+          }
+        } else if (!resolvedUrl) {
+          skipReason = 'Không tìm thấy nguồn HTTP hoặc Torrent từ các addon đã cài.';
         }
       }
 
+      const useQb = Boolean(magnetUrl && (!resolvedUrl || mode === 'qbittorrent'));
       const dl: DownloadItem = {
         id: `dl_${Date.now()}_s${ep.season}e${ep.episode}_${Math.random().toString(36).slice(2, 5)}`,
         mediaId: ep.id,
         title: label,
         poster: item.poster,
-        url: resolvedUrl || '',
-        status: resolvedUrl ? 'queued' : 'skipped',
+        url: useQb ? '' : resolvedUrl || '',
+        magnetUrl,
+        status: useQb
+          ? settings.qbittorrentUrl.trim()
+            ? 'queued'
+            : 'skipped'
+          : resolvedUrl
+            ? 'queued'
+            : 'skipped',
         progress: 0,
         error: skipReason,
-        mode,
+        mode: useQb ? 'qbittorrent' : mode === 'file' ? 'file' : 'cache',
         seriesId: item.id,
         seriesTitle: item.title,
         season: ep.season,
         episode: ep.episode,
         createdAt: Date.now(),
       };
-      if (!resolvedUrl) skippedCount++;
+
+      if (useQb && magnetUrl && settings.qbittorrentUrl.trim()) {
+        qbQueue.push({ item: dl, magnet: magnetUrl });
+      } else if (dl.status === 'skipped') {
+        skippedCount++;
+      }
+
       batchItems.push(dl);
       await updateDownloadItem(dl);
     }
 
-    const runnable = batchItems.filter((d) => d.status === 'queued');
-    if (runnable.length === 0) {
-      notify(
-        skippedCount > 0
-          ? `Không có tập nào có link HTTP trực tiếp (${skippedCount} tập bị bỏ qua). Xem chi tiết trong Thư viện.`
-          : 'Không có tập nào để tải.'
-      );
-      setActiveTab('library');
-      setSelectedItem(null);
-      return;
+    // Batch send torrents to qBittorrent WebUI if configured
+    if (qbQueue.length > 0) {
+      try {
+        await sendMagnetsToQBittorrent(
+          qbQueue.map((q) => q.magnet),
+          settings
+        );
+        for (const q of qbQueue) {
+          await updateDownloadItem({
+            ...q.item,
+            status: 'ready',
+            progress: 100,
+            error: 'Đã gửi sang qBittorrent WebUI',
+          });
+        }
+        notify(`Đã gửi ${qbQueue.length} tập sang qBittorrent!`);
+      } catch (err: any) {
+        for (const q of qbQueue) {
+          await updateDownloadItem({
+            ...q.item,
+            status: 'error',
+            progress: 0,
+            error: err?.message || 'Không gửi được sang qBittorrent WebUI (CORS/Mixed Content).',
+          });
+        }
+        notify(err?.message || 'Lỗi gửi sang qBittorrent — hãy kiểm tra Cài đặt hoặc bấm Mở qBittorrent.');
+      }
     }
 
-    notify(
-      `Đã xếp hàng ${runnable.length} tập${skippedCount ? ` (${skippedCount} tập bỏ qua)` : ''}. Xem tiến độ ở Thư viện!`
-    );
+    const runnable = batchItems.filter((d) => d.status === 'queued' && d.mode !== 'qbittorrent');
     setSelectedItem(null);
     setActiveTab('library');
-    void runBatchDownloads(runnable, settings.corsProxyUrl, updateDownloadItem, 2);
+
+    if (runnable.length > 0) {
+      notify(
+        `Đã xếp hàng ${runnable.length} tập${qbQueue.length ? ` · ${qbQueue.length} tập gửi qBittorrent` : ''}${skippedCount ? ` · ${skippedCount} bỏ qua` : ''}.`
+      );
+      void runBatchDownloads(runnable, settings.corsProxyUrl, updateDownloadItem, 2);
+    } else if (qbQueue.length === 0 && skippedCount > 0) {
+      notify(`Đã lưu ${skippedCount} link Magnet/bỏ qua. Xem chi tiết ở Thư viện.`);
+    }
   };
 
   const handleSwitchProfile = async (id: string) => {
@@ -1346,7 +1446,12 @@ export function App() {
                             {d.title}
                           </div>
                           <div className="lm-small lm-muted" style={{ marginTop: 2 }}>
-                            {d.mode === 'file' ? 'Tải file' : 'Lưu offline'} ·{' '}
+                            {d.mode === 'qbittorrent'
+                              ? 'qBittorrent'
+                              : d.mode === 'file'
+                                ? 'Tải file'
+                                : 'Lưu offline'}{' '}
+                            ·{' '}
                             {d.status === 'ready'
                               ? `Hoàn tất${d.sizeBytes ? ` (${formatBytes(d.sizeBytes)})` : ''}`
                               : d.status === 'downloading'
@@ -1360,8 +1465,45 @@ export function App() {
                           </div>
                         </div>
 
-                        <div className="lm-row" style={{ flexShrink: 0, gap: 6 }}>
-                          {d.status === 'ready' && d.mode !== 'file' && d.url && (
+                        <div className="lm-row" style={{ flexShrink: 0, gap: 6, flexWrap: 'wrap' }}>
+                          {d.magnetUrl && (
+                            <>
+                              <button
+                                type="button"
+                                className="lm-btn lm-btn-primary lm-btn-sm"
+                                onClick={async () => {
+                                  if (!settings.qbittorrentUrl.trim()) {
+                                    navigator.clipboard?.writeText(d.magnetUrl!).catch(() => {});
+                                    notify('Chưa cấu hình qBittorrent WebUI — đã copy Magnet!');
+                                    setActiveTab('settings');
+                                    return;
+                                  }
+                                  try {
+                                    await sendMagnetsToQBittorrent([d.magnetUrl!], settings);
+                                    await updateDownloadItem({
+                                      ...d,
+                                      status: 'ready',
+                                      progress: 100,
+                                      error: 'Đã gửi sang qBittorrent WebUI',
+                                    });
+                                    notify(`Đã gửi "${d.title}" sang qBittorrent!`);
+                                  } catch (err: any) {
+                                    notify(err?.message || 'Lỗi gửi sang qBittorrent WebUI');
+                                  }
+                                }}
+                              >
+                                <Download size={13} /> Gửi qBittorrent
+                              </button>
+                              <a
+                                className="lm-btn lm-btn-tonal lm-btn-sm"
+                                href={d.magnetUrl}
+                              >
+                                Mở qBittorrent
+                              </a>
+                            </>
+                          )}
+
+                          {d.status === 'ready' && d.mode === 'cache' && d.url && (
                             <button
                               type="button"
                               className="lm-btn lm-btn-primary lm-btn-sm"
@@ -1622,6 +1764,7 @@ export function App() {
           onPlay={startPlayback}
           onQueueDownload={handleQueueDownload}
           onQueueSeriesDownload={handleQueueSeriesDownload}
+          onSendToQBittorrent={handleSendToQBittorrent}
           onSelectRelated={setSelectedItem}
           onNotify={notify}
         />

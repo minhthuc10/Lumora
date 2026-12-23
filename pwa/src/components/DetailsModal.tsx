@@ -46,13 +46,14 @@ interface DetailsModalProps {
   onQueueDownload: (
     item: MediaItem,
     url: string,
-    opts?: { episode?: MediaEpisode; mode?: 'cache' | 'file' }
+    opts?: { episode?: MediaEpisode; mode?: 'cache' | 'file' | 'qbittorrent' }
   ) => void;
   onQueueSeriesDownload: (
     item: MediaItem,
     episodes: MediaEpisode[],
-    mode: 'cache' | 'file'
+    mode: 'cache' | 'file' | 'qbittorrent'
   ) => Promise<void>;
+  onSendToQBittorrent: (infoHash: string, title: string, episode?: MediaEpisode) => Promise<void>;
   onSelectRelated: (item: MediaItem) => void;
   onNotify: (msg: string) => void;
 }
@@ -71,6 +72,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   onPlay,
   onQueueDownload,
   onQueueSeriesDownload,
+  onSendToQBittorrent,
   onSelectRelated,
   onNotify,
 }) => {
@@ -81,7 +83,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [streams, setStreams] = useState<StremioStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [subtitles, setSubtitles] = useState<SubtitleResult[]>([]);
-  const [downloadMode, setDownloadMode] = useState<'cache' | 'file'>('cache');
+  const [downloadMode, setDownloadMode] = useState<'cache' | 'file' | 'qbittorrent'>('cache');
   const [batchStarting, setBatchStarting] = useState(false);
 
   useEffect(() => {
@@ -349,11 +351,26 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                           <>
                             <button
                               type="button"
+                              className="lm-btn lm-btn-primary lm-btn-sm"
+                              onClick={() =>
+                                onSendToQBittorrent(
+                                  s.infoHash!,
+                                  selectedEp
+                                    ? `${meta.title} S${String(selectedEp.season).padStart(2, '0')}E${String(selectedEp.episode).padStart(2, '0')}`
+                                    : meta.title,
+                                  selectedEp
+                                )
+                              }
+                            >
+                              <Download size={13} /> qBittorrent
+                            </button>
+                            <button
+                              type="button"
                               className="lm-btn lm-btn-surface lm-btn-sm"
                               onClick={() => {
                                 const magnet = `magnet:?xt=urn:btih:${s.infoHash}`;
                                 navigator.clipboard?.writeText(magnet);
-                                onNotify('Magnet link copied (use debrid or external player in PWA)');
+                                onNotify('Đã copy link Magnet');
                               }}
                             >
                               <Copy size={13} /> Magnet
@@ -398,11 +415,12 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                       className="lm-select"
                       style={{ width: 'auto', padding: '6px 10px', fontSize: 12, borderRadius: 999 }}
                       value={downloadMode}
-                      onChange={(e) => setDownloadMode(e.target.value as 'cache' | 'file')}
+                      onChange={(e) => setDownloadMode(e.target.value as 'cache' | 'file' | 'qbittorrent')}
                       aria-label="Download mode"
                     >
                       <option value="cache">Lưu offline (app)</option>
                       <option value="file">Tải file (.mp4)</option>
+                      <option value="qbittorrent">Gửi sang qBittorrent</option>
                     </select>
 
                     <button

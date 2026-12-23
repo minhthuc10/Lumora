@@ -28,6 +28,7 @@ import {
   importBackupJSON,
   sha256Hex,
 } from '../lib/db';
+import { testQBittorrentConnection } from '../lib/qbittorrent';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -438,6 +439,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => onUpdateSettings({ simklClientId: e.target.value })}
             />
           </div>
+        </div>
+      </section>
+
+      {/* qBittorrent WebUI */}
+      <section className="lm-panel lm-col" style={{ gap: 12 }}>
+        <div className="lm-row">
+          <Download size={18} color="var(--lm-accent)" />
+          <strong>Liên kết qBittorrent (WebUI API)</strong>
+        </div>
+        <p className="lm-small lm-muted" style={{ margin: 0 }}>
+          Khi phim/series chỉ có nguồn <strong>Torrent</strong>, Lumora sẽ gửi thẳng link magnet sang qBittorrent của bạn (bật trong qBittorrent → Settings → Web UI).
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+          <input
+            className="lm-input"
+            placeholder="http://localhost:8080"
+            value={settings.qbittorrentUrl}
+            onChange={(e) => onUpdateSettings({ qbittorrentUrl: e.target.value })}
+          />
+          <input
+            className="lm-input"
+            placeholder="Username (tuỳ chọn)"
+            value={settings.qbittorrentUser}
+            onChange={(e) => onUpdateSettings({ qbittorrentUser: e.target.value })}
+          />
+          <input
+            className="lm-input"
+            type="password"
+            placeholder="Password (tuỳ chọn)"
+            value={settings.qbittorrentPassword}
+            onChange={(e) => onUpdateSettings({ qbittorrentPassword: e.target.value })}
+          />
+          <input
+            className="lm-input"
+            placeholder="Category (vd: Lumora)"
+            value={settings.qbittorrentCategory}
+            onChange={(e) => onUpdateSettings({ qbittorrentCategory: e.target.value })}
+          />
+          <input
+            className="lm-input"
+            placeholder="Save path (tuỳ chọn)"
+            value={settings.qbittorrentSavePath}
+            onChange={(e) => onUpdateSettings({ qbittorrentSavePath: e.target.value })}
+          />
+        </div>
+        <div className="lm-row" style={{ flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="lm-btn lm-btn-tonal lm-btn-sm"
+            onClick={async () => {
+              try {
+                const ver = await testQBittorrentConnection(settings);
+                onNotify(`Kết nối qBittorrent thành công (${ver})`);
+              } catch (err: any) {
+                onNotify(
+                  err?.message ||
+                    'Không kết nối được qBittorrent. Kiểm tra CORS, Mixed Content (HTTPS -> HTTP) hoặc bật Bypass localhost auth.'
+                );
+              }
+            }}
+          >
+            Kiểm tra kết nối
+          </button>
+        </div>
+        <div className="lm-small lm-muted">
+          Lưu ý: khi mở Lumora trên HTTPS (GitHub Pages), trình duyệt có thể chặn gọi <code>http://localhost:8080</code> do <strong>Mixed Content / CORS</strong>. Bạn có thể dùng reverse proxy HTTPS có CORS, chạy Lumora ở <code>localhost</code>, hoặc bấm <strong>Mở qBittorrent</strong> / copy <strong>Magnet</strong> trực tiếp mà không cần cấu hình WebUI.
         </div>
       </section>
 
