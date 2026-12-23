@@ -20,6 +20,7 @@ import {
   Heart,
   X,
   Plus,
+  Copy,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -1408,6 +1409,7 @@ export function App() {
                     const readyCount = downloads.filter((d) => d.status === 'ready').length;
                     const activeCount = downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length;
                     const seriesGroups = new Set(downloads.map((d) => d.seriesTitle).filter(Boolean)).size;
+                    const allMagnets = downloads.map((d) => d.magnetUrl).filter((m): m is string => Boolean(m));
                     return (
                       <div className="lm-panel lm-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', padding: '12px 16px' }}>
                         <div className="lm-small">
@@ -1415,21 +1417,39 @@ export function App() {
                           {activeCount > 0 ? ` · ${activeCount} đang tải/xếp hàng` : ''}
                           {seriesGroups > 0 ? ` · ${seriesGroups} series` : ''}
                         </div>
-                        <button
-                          type="button"
-                          className="lm-btn lm-btn-surface lm-btn-sm"
-                          onClick={async () => {
-                            for (const d of downloads) {
-                              if (d.status === 'downloading') cancelDownloadTask(d.id);
-                              if (d.url && d.mode !== 'file') await removeOfflineCacheEntry(d.url);
-                              await deleteDownload(d.id);
-                            }
-                            setDownloads([]);
-                            notify('Đã xóa danh sách tải xuống');
-                          }}
-                        >
-                          <Trash2 size={13} /> Xóa tất cả
-                        </button>
+                        <div className="lm-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                          {allMagnets.length > 0 && (
+                            <button
+                              type="button"
+                              className="lm-btn lm-btn-tonal lm-btn-sm"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(allMagnets.join('\n'));
+                                  notify(`Đã copy ${allMagnets.length} link Magnet — dán 1 lần vào qBittorrent!`);
+                                } catch {
+                                  notify('Không copy tự động được (trình duyệt chặn quyền clipboard).');
+                                }
+                              }}
+                            >
+                              <Copy size={13} /> Copy tất cả Magnet ({allMagnets.length})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="lm-btn lm-btn-surface lm-btn-sm"
+                            onClick={async () => {
+                              for (const d of downloads) {
+                                if (d.status === 'downloading') cancelDownloadTask(d.id);
+                                if (d.url && d.mode !== 'file') await removeOfflineCacheEntry(d.url);
+                                await deleteDownload(d.id);
+                              }
+                              setDownloads([]);
+                              notify('Đã xóa danh sách tải xuống');
+                            }}
+                          >
+                            <Trash2 size={13} /> Xóa tất cả
+                          </button>
+                        </div>
                       </div>
                     );
                   })()}
@@ -1493,6 +1513,20 @@ export function App() {
                                 }}
                               >
                                 <Download size={13} /> Gửi qBittorrent
+                              </button>
+                              <button
+                                type="button"
+                                className="lm-btn lm-btn-surface lm-btn-sm"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(d.magnetUrl!);
+                                    notify(`Đã copy Magnet: ${d.title}`);
+                                  } catch {
+                                    notify('Không copy tự động được.');
+                                  }
+                                }}
+                              >
+                                <Copy size={13} /> Copy Magnet
                               </button>
                               <a
                                 className="lm-btn lm-btn-tonal lm-btn-sm"
